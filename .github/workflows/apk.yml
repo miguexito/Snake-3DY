@@ -20,6 +20,8 @@ jobs:
           test -n "$HTML" || { echo "Falta subir el archivo .html del juego"; exit 1; }
           mkdir -p app/src/main/assets app/src/main/java/com/culebrita/juego
           cp "$HTML" app/src/main/assets/index.html
+          mkdir -p app/src/main/res/drawable-nodpi
+          cp icon.png app/src/main/res/drawable-nodpi/icon.png
           # el motor 3D queda dentro de la APK para jugar sin internet
           curl -fsSL https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js -o app/src/main/assets/three.min.js
           sed -i 's#https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/##' app/src/main/assets/index.html
@@ -48,7 +50,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
-              <application android:label="Culebrita 3D"
+              <application android:label="Culebrita 3D" android:icon="@drawable/icon"
                   android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
                       android:screenOrientation="portrait">
