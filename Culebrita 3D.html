@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+</head>
+<body>
+<title>Culebrita 3D</title>
+<meta name="claude:search" content="Juego Snake en 3D con estilo de celular antiguo de pantalla verde. Come, crece y evita chocar. Se juega con botones, deslizando el dedo o con teclado, con cámara fija o detrás de la culebra.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap">
+<style>
+/* Una pantalla: marcador, tablero 3D, teclas */
+:root{--lcd:#b9d48a;--lcd2:#a9c67a;--ink:#24331a;--soft:#4d6138;color-scheme:light}
+html,body{height:100%}
+body{background:var(--lcd);color:var(--ink);font-family:Silkscreen,ui-monospace,monospace;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#app{height:100%;display:flex;flex-direction:column;gap:8px;padding-block:8px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));box-sizing:border-box;max-width:640px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid var(--ink);padding-bottom:6px;font-size:16px;font-variant-numeric:tabular-nums}
+#stage{flex:1;min-height:0;position:relative;touch-action:none}
+canvas{position:absolute;inset:0;display:block}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+#box{pointer-events:auto;background:var(--lcd);border:3px solid var(--ink);box-shadow:5px 5px 0 var(--ink);padding:18px 20px;text-align:center;max-width:250px}
+#box h1{font-size:24px;margin:0 0 8px}
+#box p{margin:0 0 14px;font-size:12px;line-height:1.5}
+button{font:inherit;color:var(--ink);background:var(--lcd2);border:3px solid var(--ink);border-radius:4px;cursor:pointer;touch-action:manipulation}
+button:active{background:var(--ink);color:var(--lcd)}
+button:focus-visible{outline:3px dashed var(--soft);outline-offset:2px}
+#go{padding:10px 22px;font-size:16px}
+.opts{display:flex;gap:6px}
+.opts button{flex:1;padding:8px 2px;font-size:11px}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,52px);gap:6px;width:100%;max-width:300px;margin:0 auto;touch-action:none}
+#pad button{font-size:22px}
+[data-d="up"]{grid-area:1/2}[data-d="left"]{grid-area:2/1}[data-d="down"]{grid-area:2/2}[data-d="right"]{grid-area:2/3}
+#pad.follow [data-d="up"],#pad.follow [data-d="down"]{visibility:hidden}
+#pad.follow [data-d="left"]{grid-area:1/1/3/2}#pad.follow [data-d="right"]{grid-area:1/3/3/4}
+</style>
+<div id="app">
+  <header><span>PUNTOS <b id="score">0</b></span><span>RÉCORD <b id="best">0</b></span></header>
+  <div id="stage">
+    <div id="msg"><div id="box"><h1 id="title">CULEBRITA 3D</h1><p id="text">Come las manzanas y no te estrelles. Desliza el dedo o usa las teclas.</p><button id="go">JUGAR</button></div></div>
+  </div>
+  <div class="opts"><button id="cam">CÁMARA: FIJA</button><button id="wall">PAREDES: SÍ</button><button id="snd">SONIDO: SÍ</button><button id="pause">PAUSA</button></div>
+  <div id="pad"><button data-d="up" aria-label="Arriba">▲</button><button data-d="left" aria-label="Izquierda">◀</button><button data-d="down" aria-label="Abajo">▼</button><button data-d="right" aria-label="Derecha">▶</button></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const N=15, H=(N-1)/2;
+const DIRS={up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]}, ORDER=['up','right','down','left'];
+let snake,prev,dir,queue,food,bonus,score,state='idle',acc=0,eaten=0,follow=false,walls=true,sound=true,best=0,ac;
+try{best=+localStorage.getItem('culebrita-best')||0}catch(e){}
+$('best').textContent=best;
+
+if(!window.THREE){$('text').textContent='No se pudo cargar el 3D. Revisa tu conexión y recarga.';$('go').hidden=true}
+else init();
+
+function init(){
+const stage=$('stage');
+let renderer;
+try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true})}
+catch(e){$('text').textContent='Este navegador no permite gráficos 3D.';$('go').hidden=true;return}
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+stage.prepend(renderer.domElement);
+const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(45,1,.1,200);
+scene.add(new THREE.HemisphereLight(0xffffff,0x6b7f4a,.85));
+const sun=new THREE.DirectionalLight(0xffffff,.45);sun.position.set(5,12,7);scene.add(sun);
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+const box=(w,h,d,m)=>new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);
+const tileA=mat(0xa9c67a),tileB=mat(0x9dba6f),ink=mat(0x2b3d1e),skin=mat(0x3d5529),white=mat(0xe8f5c8),red=mat(0xa8321f),gold=mat(0xd99a11);
+for(let x=0;x<N;x++)for(let z=0;z<N;z++){const t=box(1,.3,1,(x+z)%2?tileA:tileB);t.position.set(x-H,-.15,z-H);scene.add(t)}
+const wallGroup=new THREE.Group();scene.add(wallGroup);
+for(const [w,d,x,z] of [[N+.8,.4,0,-H-.7],[N+.8,.4,0,H+.7],[.4,N+1,-H-.7,0],[.4,N+1,H+.7,0]]){const m=box(w,.6,d,ink);m.position.set(x,.15,z);wallGroup.add(m)}
+
+const segs=[];
+const head=new THREE.Group();
+head.add(box(.95,.8,.95,ink));
+for(const s of [-1,1]){const e=box(.24,.24,.12,white);e.position.set(.23*s,.2,-.46);head.add(e);const p=box(.1,.12,.06,ink);p.position.set(.23*s,.2,-.53);head.add(p)}
+scene.add(head);
+function fruit(m,r){const g=new THREE.Group();g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(r,1),m));const s=box(.1,.25,.1,ink);s.position.y=r+.05;g.add(s);scene.add(g);return g}
+const apple=fruit(red,.38),star=fruit(gold,.45);
+
+function freeCell(){
+  const free=[];
+  for(let x=0;x<N;x++)for(let y=0;y<N;y++)
+    if(!snake.some(s=>s[0]===x&&s[1]===y)&&!(food&&food[0]===x&&food[1]===y)&&!(bonus&&bonus.x===x&&bonus.y===y))free.push([x,y]);
+  return free[Math.floor(Math.random()*free.length)];
+}
+function reset(){
+  snake=[[7,9],[7,10],[7,11]];prev=snake.map(s=>s.slice());dir='up';queue=[];score=0;eaten=0;acc=0;bonus=null;food=null;food=freeCell();$('score').textContent=0;
+}
+function beep(f,t,delay=0){
+  if(!sound||!ac)return;
+  const o=ac.createOscillator(),g=ac.createGain(),at=ac.currentTime+delay;
+  o.type='square';o.frequency.value=f;g.gain.setValueAtTime(.05,at);g.gain.exponentialRampToValueAtTime(.001,at+t);
+  o.connect(g).connect(ac.destination);o.start(at);o.stop(at+t);
+}
+function end(title){
+  state='over';beep(200,.2);beep(140,.35,.18);
+  let record=score>best;
+  if(record){best=score;$('best').textContent=best;try{localStorage.setItem('culebrita-best',best)}catch(e){}}
+  show(title,(record?'¡Nuevo récord! ':'')+'Hiciste '+score+' puntos.','OTRA VEZ');
+}
+function show(t,p,b){$('title').textContent=t;$('text').textContent=p;$('go').textContent=b;$('msg').hidden=false}
+function step(){
+  prev=snake.map(s=>s.slice());
+  if(queue.length)dir=queue.shift();
+  let x=snake[0][0]+DIRS[dir][0],y=snake[0][1]+DIRS[dir][1];
+  if(x<0||y<0||x>=N||y>=N){if(walls)return end('¡PUM!');x=(x+N)%N;y=(y+N)%N}
+  const eats=food&&food[0]===x&&food[1]===y, extra=bonus&&bonus.x===x&&bonus.y===y;
+  const body=eats?snake:snake.slice(0,-1);
+  if(body.some(s=>s[0]===x&&s[1]===y))return end('¡AUCH!');
+  snake.unshift([x,y]);
+  if(!eats)snake.pop();
+  if(eats){
+    score+=10;eaten++;beep(660,.08);beep(990,.1,.07);
+    food=null;food=freeCell();
+    if(eaten%5===0&&!bonus){const c=freeCell();if(c)bonus={x:c[0],y:c[1],t:40}}
+    if(!food){$('score').textContent=score;return end('¡GANASTE!')}
+  }
+  if(extra){score+=50;bonus=null;beep(880,.08);beep(1320,.18,.08)}
+  else if(bonus&&--bonus.t<=0)bonus=null;
+  $('score').textContent=score;
+}
+function steer(d){
+  if(state!=='play')return;
+  const last=queue.length?queue[queue.length-1]:dir;
+  if(follow){
+    if(d!=='left'&&d!=='right')return;
+    d=ORDER[(ORDER.indexOf(last)+(d==='right'?1:3))%4];
+  }
+  if(queue.length<2&&d!==last&&Math.abs(ORDER.indexOf(d)-ORDER.indexOf(last))!==2)queue.push(d);
+}
+function start(){
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+  if(state!=='paused')reset();
+  state='play';$('msg').hidden=true;$('go').blur();
+}
+function pause(){if(state==='play'){state='paused';show('PAUSA','Tómate tu tiempo.','SEGUIR')}else if(state==='paused')start()}
+
+$('go').onclick=start;
+$('pause').onclick=pause;
+$('cam').onclick=()=>{follow=!follow;queue=[];$('cam').textContent='CÁMARA: '+(follow?'ATRÁS':'FIJA');$('pad').classList.toggle('follow',follow);resize()};
+$('wall').onclick=()=>{walls=!walls;wallGroup.visible=walls;$('wall').textContent='PAREDES: '+(walls?'SÍ':'NO')};
+$('snd').onclick=()=>{sound=!sound;$('snd').textContent='SONIDO: '+(sound?'SÍ':'NO')};
+document.querySelectorAll('#pad button').forEach(b=>{
+  b.addEventListener('pointerdown',e=>{e.preventDefault();steer(b.dataset.d)});
+  b.addEventListener('click',e=>{if(e.detail===0)steer(b.dataset.d)});
+});
+addEventListener('keydown',e=>{
+  const k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',w:'up',s:'down',a:'left',d:'right'}[e.key];
+  if(k){e.preventDefault();steer(k)}
+  else if(e.key===' '||e.key==='p'){e.preventDefault();state==='play'||state==='paused'?pause():start()}
+});
+let from=null;
+stage.addEventListener('pointerdown',e=>{from=[e.clientX,e.clientY]});
+stage.addEventListener('pointermove',e=>{
+  if(!from)return;
+  const dx=e.clientX-from[0],dy=e.clientY-from[1];
+  if(Math.max(Math.abs(dx),Math.abs(dy))<24)return;
+  steer(Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up'));
+  from=follow?null:[e.clientX,e.clientY];
+});
+addEventListener('pointerup',()=>from=null);
+addEventListener('pointercancel',()=>from=null);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='play')pause()});
+
+const camPos=new THREE.Vector3(),look=new THREE.Vector3(),wantPos=new THREE.Vector3(),wantLook=new THREE.Vector3(),fixed=new THREE.Vector3();
+function resize(){
+  const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;
+  renderer.setSize(w,h);cam.aspect=w/h;cam.fov=follow?65:45;cam.updateProjectionMatrix();
+  // acercar la cámara fija hasta que quepa todo el tablero
+  const v=new THREE.Vector3(),e=H+1;
+  for(let d=12;d<120;d+=.5){
+    fixed.set(0,d*.84,d*.54);cam.position.copy(fixed);cam.lookAt(0,0,.3);cam.updateMatrixWorld();
+    if([[-e,-e],[e,-e],[-e,e],[e,e]].every(([x,z])=>{v.set(x,.3,z).project(cam);return Math.abs(v.x)<.99&&Math.abs(v.y)<.97}))break;
+  }
+  camPos.copy(fixed);look.set(0,0,.3);
+}
+new ResizeObserver(resize).observe(stage);
+
+// posición suave entre dos casillas (sin deslizar al cruzar una pared)
+function lerpCell(a,b,t){
+  if(Math.abs(a[0]-b[0])>1||Math.abs(a[1]-b[1])>1)return [b[0]-H,b[1]-H];
+  return [a[0]+(b[0]-a[0])*t-H,a[1]+(b[1]-a[1])*t-H];
+}
+let last=performance.now(),angle=0;
+function frame(now){
+  const dt=Math.min(.1,(now-last)/1000);last=now;
+  if(state==='play'){
+    const interval=Math.max(.09,(follow?.3:.22)-eaten*.005);
+    acc+=dt;
+    if(acc>=interval){acc-=interval;step()}
+  }
+  const interval=Math.max(.09,(follow?.3:.22)-eaten*.005);
+  const t=state==='over'?0:Math.min(1,acc/interval);
+  const pos=snake.map((s,i)=>state==='over'?[prev[i]?prev[i][0]-H:s[0]-H,prev[i]?prev[i][1]-H:s[1]-H]:lerpCell(prev[i]||prev[prev.length-1],s,t));
+  head.position.set(pos[0][0],.45,pos[0][1]);
+  let target=-ORDER.indexOf(dir)*Math.PI/2;
+  angle+=Math.atan2(Math.sin(target-angle),Math.cos(target-angle))*Math.min(1,dt*18);
+  head.rotation.y=angle;
+  while(segs.length<snake.length-1){const m=box(1,1,1,skin);scene.add(m);segs.push(m)}
+  segs.forEach((m,i)=>{
+    m.visible=i<snake.length-1;if(!m.visible)return;
+    const p=pos[i+1],s=Math.max(.45,.82-i/snake.length*.35);
+    m.scale.set(s,s*.8,s);m.position.set(p[0],s*.4+.02,p[1]);
+  });
+  apple.visible=!!food;
+  if(food){apple.position.set(food[0]-H,.55+Math.sin(now/250)*.1,food[1]-H);apple.rotation.y=now/600}
+  star.visible=!!bonus&&(bonus.t>10||Math.floor(now/150)%2===0);
+  if(bonus){star.position.set(bonus.x-H,.65,bonus.y-H);star.rotation.y=now/250}
+  if(follow){
+    const [dx,dz]=DIRS[dir];
+    wantPos.set(pos[0][0]-dx*4.2,4.6,pos[0][1]-dz*4.2);wantLook.set(pos[0][0]+dx*2.5,0,pos[0][1]+dz*2.5);
+  }else{wantPos.copy(fixed);wantLook.set(0,0,.3)}
+  const k=1-Math.exp(-dt*7);
+  camPos.lerp(wantPos,k);look.lerp(wantLook,k);cam.position.copy(camPos);cam.lookAt(look);
+  renderer.render(scene,cam);
+  requestAnimationFrame(frame);
+}
+reset();resize();requestAnimationFrame(frame);
+}
+</script>
+
+</body>
+</html>
